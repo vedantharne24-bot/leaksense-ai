@@ -14,6 +14,7 @@ import {
 function PredictiveSolver() {
   const [data, setData] = useState({ p: 40, f: 100, v: 2, a: 25, t: 18 });
   const [solution, setSolution] = useState(null);
+  const [message, setMessage] = useState('');
   const [loading, setLoading] = useState(false);
 
   const handleSolve = async () => {
@@ -25,6 +26,7 @@ function PredictiveSolver() {
       );
       const result = await res.json();
       setSolution(result.analysis);
+      setMessage(result.message || '');
     } catch (err) {
       console.error("Solver connection failed", err);
     } finally {
@@ -140,9 +142,9 @@ function PredictiveSolver() {
               <div className="bg-slate-100 p-8 rounded-full mb-6 group-hover:scale-110 transition-transform duration-500">
                 <Search size={48} className="text-slate-300 group-hover:text-blue-400" />
               </div>
-              <h3 className="text-xl font-black text-slate-400 uppercase tracking-widest italic">Awaiting Symptoms</h3>
+              <h3 className="text-xl font-black text-slate-400 uppercase tracking-widest italic">{message ? 'No Match' : 'Awaiting Symptoms'}</h3>
               <p className="text-slate-400 text-sm max-w-xs mt-2 font-medium">
-                Adjust the sensor readings on the left and click "Find Solution" to query the historical AI knowledge base.
+                {message || 'Adjust the sensor readings on the left and click "Find Solution" to query the historical AI knowledge base.'}
               </p>
             </div>
           )}

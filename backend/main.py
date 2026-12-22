@@ -1,8 +1,10 @@
-from fastapi import FastAPI, WebSocket, UploadFile, File
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
 import asyncio
+import os
 import random
 import json
+import numpy as np
 import pandas as pd
 import io
 from datetime import datetime
@@ -25,14 +27,47 @@ app.add_middleware(
 # ==========================================
 
 # Isolation Forest Baseline: [Pressure, Flow, Vibration, Acoustic, Temp]
-normal_baseline = [
-    [40.0, 100.0, 1.5, 25.0, 18.0],
-    [42.0, 102.0, 1.2, 22.0, 19.0],
-    [39.0, 98.0, 1.8, 28.0, 17.0],
-    [41.0, 101.0, 1.4, 24.0, 18.5]
-]
-ai_model = IsolationForest(contamination=0.15, random_state=42)
+# 500 readings from the same healthy ranges the live simulation uses. Four hand-typed
+# rows were too few: that model missed every moderate leak.
+NORMAL_LOW = [38.0, 98.0, 1.0, 20.0, 17.0]
+NORMAL_HIGH = [42.0, 102.0, 2.0, 30.0, 19.5]
+normal_baseline = np.random.default_rng(42).uniform(NORMAL_LOW, NORMAL_HIGH, size=(500, 5))
+ai_model = IsolationForest(n_estimators=200, contamination=0.005, random_state=42)
 ai_model.fit(normal_baseline)
+
+def is_healthy(readings):
+    """True when all five readings are inside the healthy ranges."""
+    return all(low <= value <= high for low, value, high in zip(NORMAL_LOW, readings, NORMAL_HIGH))
+
+def find_leaks(readings):
+    """One True/False per row. The forest catches leaks that move several sensors at once.
+    It often misses a change in only one or two, so any reading far outside its healthy range also counts."""
+    readings = np.asarray(readings, dtype=float)
+    low, high = np.array(NORMAL_LOW), np.array(NORMAL_HIGH)
+    margin = (high - low) / 2
+    far_outside = ((readings < low - margin) | (readings > high + margin)).any(axis=1)
+    return (ai_model.predict(readings) == -1) | far_outside
+
+# Phone alerts go to this ntfy.sh topic. Anyone who knows the name can read and send
+# alerts, so pick a hard-to-guess one and keep it out of GitHub. Not set = no alerts.
+NTFY_TOPIC = os.getenv("NTFY_TOPIC", "")
+
+def notify(title, message, priority, tags):
+    """Sends a phone alert. Returns True only when ntfy.sh accepted it."""
+    if not NTFY_TOPIC:
+        return False
+    try:
+        response = requests.post(
+            f"https://ntfy.sh/{NTFY_TOPIC}",
+            data=message.encode("utf-8"),
+            # Titles have emoji, which only work in a header as UTF-8 bytes.
+            headers={"Title": title.encode("utf-8"), "Priority": priority, "Tags": tags},
+            timeout=5,
+        )
+        return response.ok
+    except requests.RequestException as error:
+        print(f"Phone alert failed: {error}")
+        return False
 
 # SCADA Memory for valve overrides
 isolated_nodes = {}
@@ -116,19 +151,11 @@ for city, (base_lat, base_lng) in cities_centers.items():
 def toggle_isolate(node_id: str):
     """Handles SCADA valve overrides and sends mobile push notifications via ntfy.sh"""
     
-    # Your unique channel name for the presentation
-    NTFY_TOPIC = "vit_isru_vedant_demo" 
-    
     if node_id in isolated_nodes:
         del isolated_nodes[node_id] # Open valve
         
         # Send 'Resolved' Mobile Notification
-        try:
-            requests.post(f"https://ntfy.sh/{NTFY_TOPIC}",
-                data=f"Valve successfully opened for {node_id}. Grid stabilized.".encode('utf-8'),
-                headers={"Title": "SCADA: Flow Restored", "Priority": "default", "Tags": "white_check_mark"}
-            )
-        except: pass
+        notify("SCADA: Flow Restored", f"Valve successfully opened for {node_id}. Grid stabilized.", "default", "white_check_mark")
         
         return {"status": "valve_opened", "node": node_id}
         
@@ -144,12 +171,11 @@ def toggle_isolate(node_id: str):
         isolated_nodes[node_id] = routing_data
         
         # Send 'CRITICAL' Mobile Notification
-        try:
-            requests.post(f"https://ntfy.sh/{NTFY_TOPIC}",
-                data=f"EMERGENCY OVERRIDE: {node_id} isolated. {routing_data['flowSaved']} L/m diverted to {routing_data['divertTo']} via {routing_data['bypassValve']}.".encode('utf-8'),
-                headers={"Title": "SCADA: Valve Isolated", "Priority": "urgent", "Tags": "warning,rotating_light"}
-            )
-        except: pass
+        notify(
+            "SCADA: Valve Isolated",
+            f"EMERGENCY OVERRIDE: {node_id} isolated. {routing_data['flowSaved']} L/m diverted to {routing_data['divertTo']} via {routing_data['bypassValve']}.",
+            "urgent", "warning,rotating_light",
+        )
         
         return {"status": "valve_closed", "node": node_id}
 
@@ -157,8 +183,6 @@ def toggle_isolate(node_id: str):
 @app.post("/api/dispatch/{node_id}")
 def dispatch_team(node_id: str, severity: str, equipment: str):
     """Sends dynamic resource allocation alerts to the municipal field teams"""
-    
-    NTFY_TOPIC = "vit_isru_vedant_demo" 
     
     # 1. AI Logic for Critical vs Moderate Leaks
     if severity.upper() == "CRITICAL":
@@ -172,24 +196,17 @@ def dispatch_team(node_id: str, severity: str, equipment: str):
         title = f"⚙️ Work Order: {node_id}"
         message = f"Moderate pressure drop detected.\nResources Allocated: {equipment}\nStatus: Monitor and repair during next shift."
 
-    # 2. Fire the push notification to the governing body
-    try:
-        requests.post(f"https://ntfy.sh/{NTFY_TOPIC}",
-            data=message.encode('utf-8'),
-            headers={
-                "Title": title, 
-                "Priority": priority, 
-                "Tags": tags
-            }
-        )
-    except Exception as e:
-        print(f"Dispatch failed: {e}")
+    # 2. Send the phone alert, and say honestly whether it went out
+    alert_sent = notify(title, message, priority, tags)
         
-    return {"status": "dispatched", "node": node_id, "resources": equipment}
+    return {"status": "dispatched", "node": node_id, "resources": equipment, "alert_sent": alert_sent}
 
 @app.get("/api/solve-today")
 def solve_today(p: float, f: float, v: float, a: float, t: float):
     """Predictive Solver using Weighted 5-Dimensional Euclidean Distance"""
+    if is_healthy([p, f, v, a, t]):
+        return {"analysis": None, "message": "These readings are normal. No repair needed."}
+
     best_match = None
     min_dist = float('inf')
     
@@ -217,7 +234,9 @@ def solve_today(p: float, f: float, v: float, a: float, t: float):
             best_match = dict(case) 
             
     # Calculate Confidence Score based on proximity
-    confidence = max(45, min(99, int(100 - (min_dist * 1.5))))
+    confidence = min(99, int(100 - (min_dist * 1.5)))
+    if confidence < 45:
+        return {"analysis": None, "message": "No past case is close to these readings. Send a team to inspect."}
     best_match["confidence"] = f"{confidence}%"
     
     return {"analysis": best_match}
@@ -236,7 +255,7 @@ async def upload_csv(file: UploadFile = File(...)):
         df = df.fillna(df.median(numeric_only=True))
 
         features = df[required].values
-        predictions = ai_model.predict(features)
+        predictions = find_leaks(features)
         
         anomalies_count = 0
         logs = []
@@ -244,9 +263,8 @@ async def upload_csv(file: UploadFile = File(...)):
         health_scores = []
         P_BASE, F_BASE, V_BASE = 40.0, 100.0, 1.5
 
-        for i, pred in enumerate(predictions):
+        for i, is_anomaly in enumerate(predictions):
             row = df.iloc[i]
-            is_anomaly = (pred == -1) or (row['pressure'] < 20)
             if is_anomaly: anomalies_count += 1
             
             p_val, f_val, v_val = float(row['pressure']), float(row['flow']), float(row['vibration'])
@@ -390,8 +408,9 @@ async def websocket_endpoint(websocket: WebSocket):
                 })
 
             await websocket.send_text(json.dumps(live_data))
-            await asyncio.sleep(2) 
-    except: pass
+            await asyncio.sleep(5) 
+    except WebSocketDisconnect:
+        pass  # The dashboard tab was closed.
 
 if __name__ == "__main__":
     import uvicorn

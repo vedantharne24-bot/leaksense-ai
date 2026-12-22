@@ -32,29 +32,33 @@ Navigate to the backend directory and install dependencies:
 cd backend
 pip install -r requirements.txt
 uvicorn main:app --reload
+```
+The backend will run on http://127.0.0.1:8000
 
-he backend will run on http://127.0.0.1:8000
+Run the tests with `python -m unittest test_main`.
 
-2. Start the React Frontend
+### 2. Start the React Frontend
 Open a new terminal, navigate to the frontend directory:
-
-Bash
+```bash
 cd frontend
 npm install
-npm run dev 
-# or npm start (depending on your setup)
+npm run dev
+```
 The frontend will run on http://localhost:5173 (or 3000)
 
-3. Test the Mobile Alerts
+### 3. Test the Mobile Alerts
 To test the live SCADA Dispatch alerts:
 
 Download the free ntfy app on iOS/Android.
 
-Subscribe to the topic: vit_isru_vedant_demo
+Pick a hard-to-guess topic name, subscribe to it in the app, and set it before starting the backend: `set NTFY_TOPIC=your-topic-name` (PowerShell: `$env:NTFY_TOPIC="your-topic-name"`). Without it, everything else works but no alerts are sent.
 
 Click "Dispatch Field Team" or "Initiate SCADA Override" in the Digital Twin to receive live push notifications.
 
-👥 Team Arc
+## 🧪 What is simulated
+The live sensor stream, the city forecast and the ROI figures are demo data, not readings from real pipes. The CSV audit runs the real model on the file you upload.
+
+## 👥 Team Arc
 Vedant Bhushan Harne - ML Developer
 
 Sharvi Yogesh Pednekar - Presentation & Documentation Lead

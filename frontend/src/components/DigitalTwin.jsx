@@ -406,7 +406,7 @@ function DigitalTwin() {
 
       {/* --- RIGHT MAP PANEL --- */}
       <div className="flex-1 bg-white rounded-3xl shadow-sm border border-blue-100 overflow-hidden relative min-h-full">
-        <div className="absolute top-6 left-6 z-[1000] bg-white/80 backdrop-blur-md px-5 py-2 rounded-2xl shadow-xl border border-blue-50 flex items-center gap-3">
+        <div className="absolute top-6 left-6 z-1000 bg-white/80 backdrop-blur-md px-5 py-2 rounded-2xl shadow-xl border border-blue-50 flex items-center gap-3">
           <MapPin size={18} className="text-blue-600"/>
           <div>
             <p className="text-[10px] font-bold text-blue-400 uppercase tracking-tighter">Interactive Twin</p>
